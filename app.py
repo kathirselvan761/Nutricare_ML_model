@@ -71,7 +71,7 @@ def health():
 # 4. PREDICTION API
 # ==================================================
 
-@app.route("/predict", methods=["POST"])
+@app.route("/predict", methods=["POST","GET"])
 def predict():
 
     try:
