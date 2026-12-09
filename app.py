@@ -1,20 +1,34 @@
 
 from flask import Flask, request, jsonify
+import os
 import joblib
 import pandas as pd
 import numpy as np
 
 app = Flask(__name__)
 
-# --------------------------------------------------
-# 1. Load trained model and preprocessing assets
-# --------------------------------------------------
+# ==================================================
+# 1. LOAD TRAINED MODEL AND PREPROCESSING ASSETS
+# ==================================================
 
 try:
-    model = joblib.load("best_dietary_model.joblib")
-    scaler = joblib.load("scaler.joblib")
-    label_encoder = joblib.load("label_encoder.joblib")
-    metadata = joblib.load("feature_columns.joblib")
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+    model = joblib.load(
+        os.path.join(BASE_DIR, "best_dietary_model.joblib")
+    )
+
+    scaler = joblib.load(
+        os.path.join(BASE_DIR, "scaler.joblib")
+    )
+
+    label_encoder = joblib.load(
+        os.path.join(BASE_DIR, "label_encoder.joblib")
+    )
+
+    metadata = joblib.load(
+        os.path.join(BASE_DIR, "feature_columns.joblib")
+    )
 
     train_cols = metadata["train_cols"]
     num_cols = metadata["num_cols"]
@@ -27,28 +41,58 @@ except Exception as e:
     )
 
 
-# --------------------------------------------------
-# 2. Prediction API
-# --------------------------------------------------
+# ==================================================
+# 2. HOME API
+# ==================================================
+
+@app.route("/", methods=["GET"])
+def home():
+
+    return jsonify({
+        "status": "success",
+        "message": "Nutricare ML Model API is running!"
+    }), 200
+
+
+# ==================================================
+# 3. HEALTH CHECK API
+# ==================================================
+
+@app.route("/health", methods=["GET"])
+def health():
+
+    return jsonify({
+        "status": "healthy",
+        "model_loaded": True
+    }), 200
+
+
+# ==================================================
+# 4. PREDICTION API
+# ==================================================
 
 @app.route("/predict", methods=["POST"])
 def predict():
 
     try:
+
         # Get JSON request data
         data = request.get_json(silent=True)
 
         if not isinstance(data, dict):
+
             return jsonify({
                 "status": "error",
                 "message": "Request body must be valid JSON."
             }), 400
 
-        # --------------------------------------------------
-        # 3. Map API input fields to training dataset columns
-        # --------------------------------------------------
+
+        # ==================================================
+        # 5. MAP API INPUT TO TRAINING DATASET COLUMNS
+        # ==================================================
 
         patient_metrics = {
+
             "1. What is your age group?":
                 data.get("age_group"),
 
@@ -107,31 +151,39 @@ def predict():
                 data.get("helpful_tools")
         }
 
+
         # Convert dictionary into DataFrame
         single_df = pd.DataFrame([patient_metrics])
 
-        # --------------------------------------------------
-        # 4. Convert height, weight, and waist to numbers
-        # --------------------------------------------------
+
+        # ==================================================
+        # 6. CONVERT NUMERICAL INPUTS
+        # ==================================================
 
         numeric_columns = [
+
             "3. What is your height? (in cm)",
+
             "4. What is your current weight? (in kg)",
+
             "5. What is your waist measurement?"
         ]
 
         for col in numeric_columns:
 
             single_df[col] = pd.to_numeric(
+
                 single_df[col].astype(str).str.extract(
                     r"(\d+(?:\.\d+)?)"
                 )[0],
+
                 errors="coerce"
             )
 
-        # --------------------------------------------------
-        # 5. Calculate BMI
-        # --------------------------------------------------
+
+        # ==================================================
+        # 7. CALCULATE BMI
+        # ==================================================
 
         height_cm = single_df[
             "3. What is your height? (in cm)"
@@ -145,36 +197,39 @@ def predict():
 
         bmi = weight_kg / (height_m ** 2)
 
-        # Invalid BMI values become missing
         bmi = bmi.replace(
             [np.inf, -np.inf],
             np.nan
         )
 
-        # Do not silently replace missing BMI with an arbitrary value
         single_df["BMI"] = bmi
 
-        # --------------------------------------------------
-        # 6. One-hot encoding
-        # --------------------------------------------------
+
+        # ==================================================
+        # 8. ONE-HOT ENCODING
+        # ==================================================
 
         encoded_single = pd.get_dummies(
             single_df,
             dtype=int
         )
 
-        # --------------------------------------------------
-        # 7. Match training feature columns
-        # --------------------------------------------------
+
+        # ==================================================
+        # 9. MATCH TRAINING FEATURE COLUMNS
+        # ==================================================
 
         encoded_single = encoded_single.reindex(
+
             columns=train_cols,
+
             fill_value=0
         )
 
-        # --------------------------------------------------
-        # 8. Handle missing numerical values
-        # --------------------------------------------------
+
+        # ==================================================
+        # 10. HANDLE MISSING NUMERICAL VALUES
+        # ==================================================
 
         for col in num_cols:
 
@@ -184,59 +239,84 @@ def predict():
             if encoded_single[col].isna().any():
 
                 return jsonify({
+
                     "status": "error",
+
                     "message": (
                         f"Missing numerical input for feature: {col}"
                     )
+
                 }), 400
 
-        # --------------------------------------------------
-        # 9. Apply the saved scaler
-        # --------------------------------------------------
+
+        # ==================================================
+        # 11. APPLY SAVED SCALER
+        # ==================================================
 
         if num_cols:
 
             encoded_single[num_cols] = scaler.transform(
+
                 encoded_single[num_cols]
             )
 
-        # --------------------------------------------------
-        # 10. Predict dietary plan
-        # --------------------------------------------------
+
+        # ==================================================
+        # 12. PREDICT DIETARY PLAN
+        # ==================================================
 
         predicted_value = model.predict(
             encoded_single
         )[0]
 
+
         recommendation = label_encoder.inverse_transform(
+
             [predicted_value]
         )[0]
 
-        # --------------------------------------------------
-        # 11. Return prediction
-        # --------------------------------------------------
+
+        # ==================================================
+        # 13. RETURN PREDICTION RESULT
+        # ==================================================
 
         return jsonify({
+
             "status": "success",
+
             "predicted_dietary_plan": str(recommendation)
+
         }), 200
+
 
     except Exception as e:
 
+        app.logger.exception(
+            "Prediction API failed"
+        )
+
         return jsonify({
+
             "status": "error",
+
             "message": str(e)
+
         }), 400
 
 
-# --------------------------------------------------
-# 12. Run Flask application
-# --------------------------------------------------
+# ==================================================
+# 14. RUN FLASK APPLICATION ON RENDER
+# ==================================================
 
 if __name__ == "__main__":
+
     port = int(os.environ.get("PORT", 10000))
+
     app.run(
+
         host="0.0.0.0",
+
         port=port,
-        debug=True
+
+        debug=False
     )
